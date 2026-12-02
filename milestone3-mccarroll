@@ -1,0 +1,889 @@
+{
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# Section 1: Question\n",
+        "### Did the MLB shift ban instituted in 2023 have an effect on play, specifically on lefty batters?"
+      ],
+      "metadata": {
+        "id": "Pnx8kwbvbEAC"
+      },
+      "id": "Pnx8kwbvbEAC"
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "The shift ban is a rule change in baseball that changes how infielders are allowed to stand when batters come up to the plate. The rule change was put in place to try to mitigate the amount of left-handed batters getting easily thrown out on ground balls.\n",
+        "\n",
+        "We are going to see if this rule change was effective by using a two-sample t test, from option A."
+      ],
+      "metadata": {
+        "id": "VXX5cNB7ed-G"
+      },
+      "id": "VXX5cNB7ed-G"
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# Section 2: Load the data\n",
+        "The cell below pulls statcast data directly from MLB, which gathers every pitch from April and May in the years 2022, 2023, and 2024. This is a lot of data, so we will cut it down just to what is relevant in the cell after this."
+      ],
+      "metadata": {
+        "id": "PXjdCtredR-j"
+      },
+      "id": "PXjdCtredR-j"
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "\"\"\"\n",
+        "Install once:  pip install pybaseball pandas numpy matplotlib\n",
+        "\n",
+        "\n",
+        "\"\"\"\n",
+        "\n",
+        "import numpy as np\n",
+        "import pandas as pd\n",
+        "import matplotlib.pyplot as plt\n",
+        "from pybaseball import statcast, cache #pybaseball is a python library that makes it extremely easy to pull from MLB's official statcast data.\n",
+        "from scipy import stats\n",
+        "cache.enable()  # saves downloads locally so re-runs are fast\n",
+        "\n",
+        "# if we pull from the same month in each year we can avoid weather being a major factor\n",
+        "# we can start with just a few months from each year to keep it simple and expand if needed\n",
+        "SEASONS = {\n",
+        "    2022: (\"2022-04-01\", \"2022-05-31\"),  # shifts allowed\n",
+        "    2023: (\"2023-04-01\", \"2023-05-31\"),  # shift restrictions begin\n",
+        "    2024: (\"2024-04-01\", \"2024-05-31\"),  # restrictions continue\n",
+        "}\n",
+        "CSV_PATH = \"statcast_sample.csv\"\n",
+        "\n",
+        "KEEP_COLS = [ # these are the variables we will need to see if the shift ban actually affected BABIP\n",
+        "    \"game_date\", \"game_year\", \"batter\", \"player_name\", \"stand\", \"events\",\n",
+        "    \"type\", \"bb_type\", \"hc_x\", \"hc_y\", \"launch_speed\", \"launch_angle\",\n",
+        "]\n",
+        "\n",
+        "try:\n",
+        "    df = pd.read_csv(CSV_PATH)\n",
+        "    print(f\"Loaded {len(df):,} rows from {CSV_PATH}\") # try to load cached csv\n",
+        "except FileNotFoundError: # if you cant download data we selected earlier\n",
+        "    frames = []\n",
+        "    for year, (start, end) in SEASONS.items():\n",
+        "        print(f\"Downloading {year}: {start} to {end} (this can take a few minutes)...\")\n",
+        "        chunk = statcast(start_dt=start, end_dt=end)\n",
+        "        frames.append(chunk[KEEP_COLS])\n",
+        "    df = pd.concat(frames, ignore_index=True)\n",
+        "    df.to_csv(CSV_PATH, index=False)\n",
+        "    print(f\"Saved {len(df):,} rows to {CSV_PATH}\") # print to file\n",
+        "\n",
+        "# Quick look at the raw data\n",
+        "print(\"Shape (rows, columns):\", df.shape)\n",
+        "print(\"\\nSeasons in the data (number of rows each):\")\n",
+        "print(df[\"game_year\"].value_counts().sort_index())\n",
+        "\n",
+        "print(\"\\nFirst 5 rows:\")\n",
+        "display(df.head())\n",
+        "\n",
+        "print(\"\\nSummary of the numeric columns:\")\n",
+        "display(df[[\"hc_x\", \"hc_y\", \"launch_speed\", \"launch_angle\"]].describe())"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/",
+          "height": 826
+        },
+        "id": "9p7okw3afu5_",
+        "outputId": "df5fcf7e-787f-403a-e3ac-ff3a45bf289e"
+      },
+      "id": "9p7okw3afu5_",
+      "execution_count": 43,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Loaded 707,966 rows from statcast_sample.csv\n",
+            "Shape (rows, columns): (707966, 12)\n",
+            "\n",
+            "Seasons in the data (number of rows each):\n",
+            "game_year\n",
+            "2022    229461\n",
+            "2023    242997\n",
+            "2024    235508\n",
+            "Name: count, dtype: int64\n",
+            "\n",
+            "First 5 rows:\n"
+          ]
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "    game_date  game_year  batter        player_name stand  events type  \\\n",
+              "0  2022-05-31       2022  669450  Stephens, Jackson     L  double    X   \n",
+              "1  2022-05-31       2022  669450  Stephens, Jackson     L     NaN    B   \n",
+              "2  2022-05-31       2022  669450  Stephens, Jackson     L     NaN    B   \n",
+              "3  2022-05-31       2022  444482  Stephens, Jackson     L  single    X   \n",
+              "4  2022-05-31       2022  444482  Stephens, Jackson     L     NaN    B   \n",
+              "\n",
+              "      bb_type    hc_x    hc_y  launch_speed  launch_angle  \n",
+              "0  line_drive  186.95  143.79          62.5          27.0  \n",
+              "1         NaN     NaN     NaN           NaN           NaN  \n",
+              "2         NaN     NaN     NaN           NaN           NaN  \n",
+              "3  line_drive   82.14   83.74          98.0          13.0  \n",
+              "4         NaN     NaN     NaN           NaN           NaN  "
+            ],
+            "text/html": [
+              "\n",
+              "  <div id=\"df-14eb0373-5f4c-42ef-9d10-fc411f02cd0e\" class=\"colab-df-container\">\n",
+              "    <div>\n",
+              "<style scoped>\n",
+              "    .dataframe tbody tr th:only-of-type {\n",
+              "        vertical-align: middle;\n",
+              "    }\n",
+              "\n",
+              "    .dataframe tbody tr th {\n",
+              "        vertical-align: top;\n",
+              "    }\n",
+              "\n",
+              "    .dataframe thead th {\n",
+              "        text-align: right;\n",
+              "    }\n",
+              "</style>\n",
+              "<table border=\"1\" class=\"dataframe\">\n",
+              "  <thead>\n",
+              "    <tr style=\"text-align: right;\">\n",
+              "      <th></th>\n",
+              "      <th>game_date</th>\n",
+              "      <th>game_year</th>\n",
+              "      <th>batter</th>\n",
+              "      <th>player_name</th>\n",
+              "      <th>stand</th>\n",
+              "      <th>events</th>\n",
+              "      <th>type</th>\n",
+              "      <th>bb_type</th>\n",
+              "      <th>hc_x</th>\n",
+              "      <th>hc_y</th>\n",
+              "      <th>launch_speed</th>\n",
+              "      <th>launch_angle</th>\n",
+              "    </tr>\n",
+              "  </thead>\n",
+              "  <tbody>\n",
+              "    <tr>\n",
+              "      <th>0</th>\n",
+              "      <td>2022-05-31</td>\n",
+              "      <td>2022</td>\n",
+              "      <td>669450</td>\n",
+              "      <td>Stephens, Jackson</td>\n",
+              "      <td>L</td>\n",
+              "      <td>double</td>\n",
+              "      <td>X</td>\n",
+              "      <td>line_drive</td>\n",
+              "      <td>186.95</td>\n",
+              "      <td>143.79</td>\n",
+              "      <td>62.5</td>\n",
+              "      <td>27.0</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>1</th>\n",
+              "      <td>2022-05-31</td>\n",
+              "      <td>2022</td>\n",
+              "      <td>669450</td>\n",
+              "      <td>Stephens, Jackson</td>\n",
+              "      <td>L</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>B</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>2</th>\n",
+              "      <td>2022-05-31</td>\n",
+              "      <td>2022</td>\n",
+              "      <td>669450</td>\n",
+              "      <td>Stephens, Jackson</td>\n",
+              "      <td>L</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>B</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>3</th>\n",
+              "      <td>2022-05-31</td>\n",
+              "      <td>2022</td>\n",
+              "      <td>444482</td>\n",
+              "      <td>Stephens, Jackson</td>\n",
+              "      <td>L</td>\n",
+              "      <td>single</td>\n",
+              "      <td>X</td>\n",
+              "      <td>line_drive</td>\n",
+              "      <td>82.14</td>\n",
+              "      <td>83.74</td>\n",
+              "      <td>98.0</td>\n",
+              "      <td>13.0</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>4</th>\n",
+              "      <td>2022-05-31</td>\n",
+              "      <td>2022</td>\n",
+              "      <td>444482</td>\n",
+              "      <td>Stephens, Jackson</td>\n",
+              "      <td>L</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>B</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "      <td>NaN</td>\n",
+              "    </tr>\n",
+              "  </tbody>\n",
+              "</table>\n",
+              "</div>\n",
+              "    <div class=\"colab-df-buttons\">\n",
+              "\n",
+              "  <div class=\"colab-df-container\">\n",
+              "    <button class=\"colab-df-convert\" onclick=\"convertToInteractive('df-14eb0373-5f4c-42ef-9d10-fc411f02cd0e')\"\n",
+              "            title=\"Convert this dataframe to an interactive table.\"\n",
+              "            style=\"display:none;\">\n",
+              "\n",
+              "  <svg xmlns=\"http://www.w3.org/2000/svg\" height=\"24px\" viewBox=\"0 -960 960 960\">\n",
+              "    <path d=\"M120-120v-720h720v720H120Zm60-500h600v-160H180v160Zm220 220h160v-160H400v160Zm0 220h160v-160H400v160ZM180-400h160v-160H180v160Zm440 0h160v-160H620v160ZM180-180h160v-160H180v160Zm440 0h160v-160H620v160Z\"/>\n",
+              "  </svg>\n",
+              "    </button>\n",
+              "\n",
+              "  <style>\n",
+              "    .colab-df-container {\n",
+              "      display:flex;\n",
+              "      gap: 12px;\n",
+              "    }\n",
+              "\n",
+              "    .colab-df-convert {\n",
+              "      background-color: #E8F0FE;\n",
+              "      border: none;\n",
+              "      border-radius: 50%;\n",
+              "      cursor: pointer;\n",
+              "      display: none;\n",
+              "      fill: #1967D2;\n",
+              "      height: 32px;\n",
+              "      padding: 0 0 0 0;\n",
+              "      width: 32px;\n",
+              "    }\n",
+              "\n",
+              "    .colab-df-convert:hover {\n",
+              "      background-color: #E2EBFA;\n",
+              "      box-shadow: 0px 1px 2px rgba(60, 64, 67, 0.3), 0px 1px 3px 1px rgba(60, 64, 67, 0.15);\n",
+              "      fill: #174EA6;\n",
+              "    }\n",
+              "\n",
+              "    .colab-df-buttons div {\n",
+              "      margin-bottom: 4px;\n",
+              "    }\n",
+              "\n",
+              "    [theme=dark] .colab-df-convert {\n",
+              "      background-color: #3B4455;\n",
+              "      fill: #D2E3FC;\n",
+              "    }\n",
+              "\n",
+              "    [theme=dark] .colab-df-convert:hover {\n",
+              "      background-color: #434B5C;\n",
+              "      box-shadow: 0px 1px 3px 1px rgba(0, 0, 0, 0.15);\n",
+              "      filter: drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.3));\n",
+              "      fill: #FFFFFF;\n",
+              "    }\n",
+              "  </style>\n",
+              "\n",
+              "    <script>\n",
+              "      const buttonEl =\n",
+              "        document.querySelector('#df-14eb0373-5f4c-42ef-9d10-fc411f02cd0e button.colab-df-convert');\n",
+              "      buttonEl.style.display =\n",
+              "        google.colab.kernel.accessAllowed ? 'block' : 'none';\n",
+              "\n",
+              "      async function convertToInteractive(key) {\n",
+              "        const element = document.querySelector('#df-14eb0373-5f4c-42ef-9d10-fc411f02cd0e');\n",
+              "        const dataTable =\n",
+              "          await google.colab.kernel.invokeFunction('convertToInteractive',\n",
+              "                                                    [key], {});\n",
+              "        if (!dataTable) return;\n",
+              "\n",
+              "        const docLinkHtml = 'Like what you see? Visit the ' +\n",
+              "          '<a target=\"_blank\" href=https://colab.research.google.com/notebooks/data_table.ipynb>data table notebook</a>'\n",
+              "          + ' to learn more about interactive tables.';\n",
+              "        element.innerHTML = '';\n",
+              "        dataTable['output_type'] = 'display_data';\n",
+              "        await google.colab.output.renderOutput(dataTable, element);\n",
+              "        const docLink = document.createElement('div');\n",
+              "        docLink.innerHTML = docLinkHtml;\n",
+              "        element.appendChild(docLink);\n",
+              "      }\n",
+              "    </script>\n",
+              "  </div>\n",
+              "\n",
+              "\n",
+              "    </div>\n",
+              "  </div>\n"
+            ],
+            "application/vnd.google.colaboratory.intrinsic+json": {
+              "type": "dataframe",
+              "summary": "{\n  \"name\": \"display(df[[\\\"hc_x\\\", \\\"hc_y\\\", \\\"launch_speed\\\", \\\"launch_angle\\\"]]\",\n  \"rows\": 5,\n  \"fields\": [\n    {\n      \"column\": \"game_date\",\n      \"properties\": {\n        \"dtype\": \"object\",\n        \"num_unique_values\": 1,\n        \"samples\": [\n          \"2022-05-31\"\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"game_year\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 0,\n        \"min\": 2022,\n        \"max\": 2022,\n        \"num_unique_values\": 1,\n        \"samples\": [\n          2022\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"batter\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 123220,\n        \"min\": 444482,\n        \"max\": 669450,\n        \"num_unique_values\": 2,\n        \"samples\": [\n          444482\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"player_name\",\n      \"properties\": {\n        \"dtype\": \"category\",\n        \"num_unique_values\": 1,\n        \"samples\": [\n          \"Stephens, Jackson\"\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"stand\",\n      \"properties\": {\n        \"dtype\": \"category\",\n        \"num_unique_values\": 1,\n        \"samples\": [\n          \"L\"\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"events\",\n      \"properties\": {\n        \"dtype\": \"category\",\n        \"num_unique_values\": 2,\n        \"samples\": [\n          \"single\"\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"type\",\n      \"properties\": {\n        \"dtype\": \"category\",\n        \"num_unique_values\": 2,\n        \"samples\": [\n          \"B\"\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"bb_type\",\n      \"properties\": {\n        \"dtype\": \"category\",\n        \"num_unique_values\": 1,\n        \"samples\": [\n          \"line_drive\"\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"hc_x\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 74.11186173616203,\n        \"min\": 82.14,\n        \"max\": 186.95,\n        \"num_unique_values\": 2,\n        \"samples\": [\n          82.14\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"hc_y\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 42.461762210252175,\n        \"min\": 83.74,\n        \"max\": 143.79,\n        \"num_unique_values\": 2,\n        \"samples\": [\n          83.74\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"launch_speed\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 25.102290732122437,\n        \"min\": 62.5,\n        \"max\": 98.0,\n        \"num_unique_values\": 2,\n        \"samples\": [\n          98.0\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"launch_angle\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 9.899494936611665,\n        \"min\": 13.0,\n        \"max\": 27.0,\n        \"num_unique_values\": 2,\n        \"samples\": [\n          13.0\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    }\n  ]\n}"
+            }
+          },
+          "metadata": {}
+        },
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "\n",
+            "Summary of the numeric columns:\n"
+          ]
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "                hc_x           hc_y   launch_speed   launch_angle\n",
+              "count  124163.000000  124163.000000  230765.000000  231093.000000\n",
+              "mean      126.312327     123.113823      82.451943      16.854024\n",
+              "std        40.335908      41.102811      15.375788      32.807370\n",
+              "min         3.060000       2.640000       2.000000     -90.000000\n",
+              "25%       101.610000      91.040000      72.600000      -5.000000\n",
+              "50%       124.990000     125.500000      82.100000      19.000000\n",
+              "75%       153.840000     157.020000      94.500000      41.000000\n",
+              "max       246.830000     242.110000     121.500000      90.000000"
+            ],
+            "text/html": [
+              "\n",
+              "  <div id=\"df-d0b64ea3-50dd-4802-825c-ccc3c52dbce5\" class=\"colab-df-container\">\n",
+              "    <div>\n",
+              "<style scoped>\n",
+              "    .dataframe tbody tr th:only-of-type {\n",
+              "        vertical-align: middle;\n",
+              "    }\n",
+              "\n",
+              "    .dataframe tbody tr th {\n",
+              "        vertical-align: top;\n",
+              "    }\n",
+              "\n",
+              "    .dataframe thead th {\n",
+              "        text-align: right;\n",
+              "    }\n",
+              "</style>\n",
+              "<table border=\"1\" class=\"dataframe\">\n",
+              "  <thead>\n",
+              "    <tr style=\"text-align: right;\">\n",
+              "      <th></th>\n",
+              "      <th>hc_x</th>\n",
+              "      <th>hc_y</th>\n",
+              "      <th>launch_speed</th>\n",
+              "      <th>launch_angle</th>\n",
+              "    </tr>\n",
+              "  </thead>\n",
+              "  <tbody>\n",
+              "    <tr>\n",
+              "      <th>count</th>\n",
+              "      <td>124163.000000</td>\n",
+              "      <td>124163.000000</td>\n",
+              "      <td>230765.000000</td>\n",
+              "      <td>231093.000000</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>mean</th>\n",
+              "      <td>126.312327</td>\n",
+              "      <td>123.113823</td>\n",
+              "      <td>82.451943</td>\n",
+              "      <td>16.854024</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>std</th>\n",
+              "      <td>40.335908</td>\n",
+              "      <td>41.102811</td>\n",
+              "      <td>15.375788</td>\n",
+              "      <td>32.807370</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>min</th>\n",
+              "      <td>3.060000</td>\n",
+              "      <td>2.640000</td>\n",
+              "      <td>2.000000</td>\n",
+              "      <td>-90.000000</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>25%</th>\n",
+              "      <td>101.610000</td>\n",
+              "      <td>91.040000</td>\n",
+              "      <td>72.600000</td>\n",
+              "      <td>-5.000000</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>50%</th>\n",
+              "      <td>124.990000</td>\n",
+              "      <td>125.500000</td>\n",
+              "      <td>82.100000</td>\n",
+              "      <td>19.000000</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>75%</th>\n",
+              "      <td>153.840000</td>\n",
+              "      <td>157.020000</td>\n",
+              "      <td>94.500000</td>\n",
+              "      <td>41.000000</td>\n",
+              "    </tr>\n",
+              "    <tr>\n",
+              "      <th>max</th>\n",
+              "      <td>246.830000</td>\n",
+              "      <td>242.110000</td>\n",
+              "      <td>121.500000</td>\n",
+              "      <td>90.000000</td>\n",
+              "    </tr>\n",
+              "  </tbody>\n",
+              "</table>\n",
+              "</div>\n",
+              "    <div class=\"colab-df-buttons\">\n",
+              "\n",
+              "  <div class=\"colab-df-container\">\n",
+              "    <button class=\"colab-df-convert\" onclick=\"convertToInteractive('df-d0b64ea3-50dd-4802-825c-ccc3c52dbce5')\"\n",
+              "            title=\"Convert this dataframe to an interactive table.\"\n",
+              "            style=\"display:none;\">\n",
+              "\n",
+              "  <svg xmlns=\"http://www.w3.org/2000/svg\" height=\"24px\" viewBox=\"0 -960 960 960\">\n",
+              "    <path d=\"M120-120v-720h720v720H120Zm60-500h600v-160H180v160Zm220 220h160v-160H400v160Zm0 220h160v-160H400v160ZM180-400h160v-160H180v160Zm440 0h160v-160H620v160ZM180-180h160v-160H180v160Zm440 0h160v-160H620v160Z\"/>\n",
+              "  </svg>\n",
+              "    </button>\n",
+              "\n",
+              "  <style>\n",
+              "    .colab-df-container {\n",
+              "      display:flex;\n",
+              "      gap: 12px;\n",
+              "    }\n",
+              "\n",
+              "    .colab-df-convert {\n",
+              "      background-color: #E8F0FE;\n",
+              "      border: none;\n",
+              "      border-radius: 50%;\n",
+              "      cursor: pointer;\n",
+              "      display: none;\n",
+              "      fill: #1967D2;\n",
+              "      height: 32px;\n",
+              "      padding: 0 0 0 0;\n",
+              "      width: 32px;\n",
+              "    }\n",
+              "\n",
+              "    .colab-df-convert:hover {\n",
+              "      background-color: #E2EBFA;\n",
+              "      box-shadow: 0px 1px 2px rgba(60, 64, 67, 0.3), 0px 1px 3px 1px rgba(60, 64, 67, 0.15);\n",
+              "      fill: #174EA6;\n",
+              "    }\n",
+              "\n",
+              "    .colab-df-buttons div {\n",
+              "      margin-bottom: 4px;\n",
+              "    }\n",
+              "\n",
+              "    [theme=dark] .colab-df-convert {\n",
+              "      background-color: #3B4455;\n",
+              "      fill: #D2E3FC;\n",
+              "    }\n",
+              "\n",
+              "    [theme=dark] .colab-df-convert:hover {\n",
+              "      background-color: #434B5C;\n",
+              "      box-shadow: 0px 1px 3px 1px rgba(0, 0, 0, 0.15);\n",
+              "      filter: drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.3));\n",
+              "      fill: #FFFFFF;\n",
+              "    }\n",
+              "  </style>\n",
+              "\n",
+              "    <script>\n",
+              "      const buttonEl =\n",
+              "        document.querySelector('#df-d0b64ea3-50dd-4802-825c-ccc3c52dbce5 button.colab-df-convert');\n",
+              "      buttonEl.style.display =\n",
+              "        google.colab.kernel.accessAllowed ? 'block' : 'none';\n",
+              "\n",
+              "      async function convertToInteractive(key) {\n",
+              "        const element = document.querySelector('#df-d0b64ea3-50dd-4802-825c-ccc3c52dbce5');\n",
+              "        const dataTable =\n",
+              "          await google.colab.kernel.invokeFunction('convertToInteractive',\n",
+              "                                                    [key], {});\n",
+              "        if (!dataTable) return;\n",
+              "\n",
+              "        const docLinkHtml = 'Like what you see? Visit the ' +\n",
+              "          '<a target=\"_blank\" href=https://colab.research.google.com/notebooks/data_table.ipynb>data table notebook</a>'\n",
+              "          + ' to learn more about interactive tables.';\n",
+              "        element.innerHTML = '';\n",
+              "        dataTable['output_type'] = 'display_data';\n",
+              "        await google.colab.output.renderOutput(dataTable, element);\n",
+              "        const docLink = document.createElement('div');\n",
+              "        docLink.innerHTML = docLinkHtml;\n",
+              "        element.appendChild(docLink);\n",
+              "      }\n",
+              "    </script>\n",
+              "  </div>\n",
+              "\n",
+              "\n",
+              "    </div>\n",
+              "  </div>\n"
+            ],
+            "application/vnd.google.colaboratory.intrinsic+json": {
+              "type": "dataframe",
+              "summary": "{\n  \"name\": \"display(df[[\\\"hc_x\\\", \\\"hc_y\\\", \\\"launch_speed\\\", \\\"launch_angle\\\"]]\",\n  \"rows\": 8,\n  \"fields\": [\n    {\n      \"column\": \"hc_x\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 43858.05705254066,\n        \"min\": 3.06,\n        \"max\": 124163.0,\n        \"num_unique_values\": 8,\n        \"samples\": [\n          126.31232734389472,\n          124.99,\n          124163.0\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"hc_y\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 43858.78582004107,\n        \"min\": 2.64,\n        \"max\": 124163.0,\n        \"num_unique_values\": 8,\n        \"samples\": [\n          123.1138232001482,\n          125.5,\n          124163.0\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"launch_speed\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 81563.99267424365,\n        \"min\": 2.0,\n        \"max\": 230765.0,\n        \"num_unique_values\": 8,\n        \"samples\": [\n          82.45194331896086,\n          82.1,\n          230765.0\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    },\n    {\n      \"column\": \"launch_angle\",\n      \"properties\": {\n        \"dtype\": \"number\",\n        \"std\": 81698.44328568247,\n        \"min\": -90.0,\n        \"max\": 231093.0,\n        \"num_unique_values\": 8,\n        \"samples\": [\n          16.854024137468464,\n          19.0,\n          231093.0\n        ],\n        \"semantic_type\": \"\",\n        \"description\": \"\"\n      }\n    }\n  ]\n}"
+            }
+          },
+          "metadata": {}
+        }
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# Section 3: Analysis\n",
+        "\n",
+        "For our question, we need to look at the BABIP (batting average on balls in play) of lefty batters, so we drop all home runs, bunts, and other types of plays where the ball isn't considered \"in play.\"\n",
+        "\n",
+        "It also creates an \"is_hit\" collum in the dataset, and then we save the CSV."
+      ],
+      "metadata": {
+        "id": "Sy-9NHMEgWGA"
+      },
+      "id": "Sy-9NHMEgWGA"
+    },
+    {
+      "cell_type": "code",
+      "execution_count": 44,
+      "id": "bf8cf60f-226d-44cf-ae4c-5ed1384ceed2",
+      "metadata": {
+        "scrolled": true,
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "bf8cf60f-226d-44cf-ae4c-5ed1384ceed2",
+        "outputId": "2d0c6a96-f49b-46fa-c1b5-9c1afcdb8b9f"
+      },
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "Cleaned data successfully saved to 'cleaned_statcast_bip.csv'\n"
+          ]
+        }
+      ],
+      "source": [
+        "\n",
+        "\n",
+        "# BABIP does not include home runs or bunts so we exclude those from the dataset\n",
+        "\n",
+        "bip = df[(df[\"type\"] == \"X\") & df[\"events\"].notna()].copy()\n",
+        "bip = bip[~bip[\"events\"].isin([\"home_run\", \"sac_bunt\", \"sac_bunt_double_play\",\n",
+        "                               \"catcher_interf\"])]\n",
+        "bip = bip.dropna(subset=[\"stand\", \"hc_x\", \"hc_y\"])\n",
+        "\n",
+        "HITS = [\"single\", \"double\", \"triple\"]\n",
+        "bip[\"is_hit\"] = bip[\"events\"].isin(HITS).astype(int)\n",
+        "\n",
+        "\n",
+        "# Save the cleaned balls-in-play dataset to a CSV file\n",
+        "bip.to_csv('cleaned_statcast_bip.csv', index=False)\n",
+        "print(\"Cleaned data successfully saved to 'cleaned_statcast_bip.csv'\")\n",
+        "\n"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "\n",
+        "We then further it to just BABIP for \"pulled\" balls, or balls that were hit towards right field when you're a lefty, and left field when you're a rightie. This is because the shift ban was specifically designed to make these types of hits a less easy out for the defense.\n",
+        "\n",
+        "We do this by getting the spray angle from our statcast dataset. There is no strict convention on what is considered a pulled ball, so I decided on 15 degrees as that is what you get if the split the field into distinct thirds."
+      ],
+      "metadata": {
+        "id": "Q7iFA1cPizlt"
+      },
+      "id": "Q7iFA1cPizlt"
+    },
+    {
+      "cell_type": "code",
+      "execution_count": 45,
+      "id": "5b09fce1-88de-4bf2-ad84-1425d45d8a08",
+      "metadata": {
+        "id": "5b09fce1-88de-4bf2-ad84-1425d45d8a08"
+      },
+      "outputs": [],
+      "source": [
+        "\n",
+        "# spray angle is where the ball was hit in a 2d plane from home plate. positive data is to the right of the field\n",
+        "# (Home plate is roughly at hc_x=125.42, hc_y=198.27 in Statcast coordinates.)\n",
+        "bip[\"spray_angle\"] = np.degrees(\n",
+        "    np.arctan((bip[\"hc_x\"] - 125.42) / (198.27 - bip[\"hc_y\"]))\n",
+        ")\n",
+        "\n",
+        "# A \"pulled\" ball goes to right field for lefties, left field for righties.\n",
+        "bip[\"pulled\"] = (\n",
+        "    ((bip[\"stand\"] == \"L\") & (bip[\"spray_angle\"] > 15))\n",
+        "    | ((bip[\"stand\"] == \"R\") & (bip[\"spray_angle\"] < -15))\n",
+        ")"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "We then find pulled ground balls, which is the specific type of hit the rule was designed to help. Take specific note of how the BABIP for pulled ground balls jumps between 2022 and 2023."
+      ],
+      "metadata": {
+        "id": "eR9H-udMjkcq"
+      },
+      "id": "eR9H-udMjkcq"
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "\n",
+        "print(f\"\\nBalls in play analyzed: {len(bip):,}\")\n",
+        "\n",
+        "print(\"\\nOverall BABIP by season:\")\n",
+        "print(bip.groupby(\"game_year\")[\"is_hit\"].mean().round(3))\n",
+        "\n",
+        "print(\"\\nBABIP by season and batter handedness:\")\n",
+        "print(bip.groupby([\"game_year\", \"stand\"])[\"is_hit\"].mean().round(3).unstack())\n",
+        "\n",
+        "grounders = bip[bip[\"bb_type\"] == \"ground_ball\"]\n",
+        "print(\"\\nGround ball BABIP by season and handedness:\")\n",
+        "print(grounders.groupby([\"game_year\", \"stand\"])[\"is_hit\"].mean().round(3).unstack())\n",
+        "\n",
+        "pulled_gb = grounders[grounders[\"pulled\"]]\n",
+        "print(\"\\nPulled ground ball BABIP by season and handedness:\")\n",
+        "print(pulled_gb.groupby([\"game_year\", \"stand\"])[\"is_hit\"].mean().round(3).unstack())\n",
+        "print(\"\\nSample sizes (pulled ground balls):\")\n",
+        "print(pulled_gb.groupby([\"game_year\", \"stand\"]).size().unstack())\n"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "zZ5rMMdgjkzN",
+        "outputId": "69e1d24d-308c-49a6-b5a3-d9b68fcca9fa"
+      },
+      "id": "zZ5rMMdgjkzN",
+      "execution_count": 46,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "\n",
+            "Balls in play analyzed: 118,546\n",
+            "\n",
+            "Overall BABIP by season:\n",
+            "game_year\n",
+            "2022    0.290\n",
+            "2023    0.297\n",
+            "2024    0.286\n",
+            "Name: is_hit, dtype: float64\n",
+            "\n",
+            "BABIP by season and batter handedness:\n",
+            "stand          L      R\n",
+            "game_year              \n",
+            "2022       0.284  0.294\n",
+            "2023       0.296  0.297\n",
+            "2024       0.283  0.288\n",
+            "\n",
+            "Ground ball BABIP by season and handedness:\n",
+            "stand          L      R\n",
+            "game_year              \n",
+            "2022       0.220  0.248\n",
+            "2023       0.237  0.251\n",
+            "2024       0.235  0.247\n",
+            "\n",
+            "Pulled ground ball BABIP by season and handedness:\n",
+            "stand          L      R\n",
+            "game_year              \n",
+            "2022       0.147  0.201\n",
+            "2023       0.179  0.206\n",
+            "2024       0.176  0.204\n",
+            "\n",
+            "Sample sizes (pulled ground balls):\n",
+            "stand         L     R\n",
+            "game_year            \n",
+            "2022       4386  6195\n",
+            "2023       4552  6145\n",
+            "2024       4653  5861\n"
+          ]
+        }
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "We are going to do a two-sample t test on the numbers from this cell, comparing the average BABIP on leftie pulled ground balls in 2022 and 2023, so this cell defines them.  We also are going to generate some charts based on the data."
+      ],
+      "metadata": {
+        "id": "DwPcbGBTljEK"
+      },
+      "id": "DwPcbGBTljEK"
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "# Pulled ground balls by left-handed batters, before (2022) vs. after (2023) restrictions\n",
+        "lefty_gb = pulled_gb[pulled_gb[\"stand\"] == \"L\"]\n",
+        "before = lefty_gb[lefty_gb[\"game_year\"] == 2022][\"is_hit\"]\n",
+        "after  = lefty_gb[lefty_gb[\"game_year\"] == 2023][\"is_hit\"]\n",
+        "\n",
+        "# Summary numbers\n",
+        "print(f\"2022 BABIP: {before.mean():.3f}  (n = {len(before):,})\")\n",
+        "print(f\"2023 BABIP: {after.mean():.3f}  (n = {len(after):,})\")\n",
+        "print(f\"Difference (2023 - 2022): {after.mean() - before.mean():+.3f}\")\n",
+        "\n",
+        "chart = pulled_gb.groupby([\"game_year\", \"stand\"])[\"is_hit\"].mean().unstack()\n",
+        "ax = chart.plot(kind=\"bar\", figsize=(8, 5), rot=0)\n",
+        "ax.axvline(0.5, color=\"gray\", linestyle=\"--\", linewidth=1)\n",
+        "ax.set_title(\"Pulled Ground Ball BABIP: Before vs. After Shift Restrictions\")\n",
+        "ax.set_xlabel(\"Season (shift restrictions began in 2023)\")\n",
+        "ax.set_ylabel(\"BABIP\")\n",
+        "ax.legend(title=\"Batter side\")\n",
+        "plt.tight_layout()\n",
+        "plt.savefig(\"pulled_gb_babip.png\", dpi=150)\n",
+        "print(\"\\nSaved chart to pulled_gb_babip.png\")\n",
+        "\n"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/",
+          "height": 387
+        },
+        "id": "M-trB03bljgO",
+        "outputId": "3b3b5325-eff2-4bd3-d446-cc16d08c6d5c"
+      },
+      "id": "M-trB03bljgO",
+      "execution_count": 47,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "2022 BABIP: 0.147  (n = 4,386)\n",
+            "2023 BABIP: 0.179  (n = 4,552)\n",
+            "Difference (2023 - 2022): +0.032\n",
+            "\n",
+            "Saved chart to pulled_gb_babip.png\n"
+          ]
+        },
+        {
+          "output_type": "display_data",
+          "data": {
+            "text/plain": [
+              "<Figure size 800x500 with 1 Axes>"
+            ],
+            "image/png": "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\n"
+          },
+          "metadata": {}
+        }
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "This cell perfoms the actual t-test. Our H0 is that the BABIP of leftie batters on pulled ground balls did not change, our H1 is that it did. We are going to use a significance level of 0.05."
+      ],
+      "metadata": {
+        "id": "Nqsl6xqwlnCu"
+      },
+      "id": "Nqsl6xqwlnCu"
+    },
+    {
+      "cell_type": "code",
+      "source": [
+        "\n",
+        "# Two-sample t-test\n",
+        "alpha = 0.05\n",
+        "t_stat, p_value = stats.ttest_ind(after, before, equal_var=False)\n",
+        "print(f\"\\nt = {t_stat:.3f}, p-value = {p_value:.4f}\")\n",
+        "\n",
+        "if p_value < alpha:\n",
+        "    print(f\"p < {alpha}: reject H0\")\n",
+        "else:\n",
+        "    print(f\"p >= {alpha}: fail to reject H0\")\n",
+        "\n"
+      ],
+      "metadata": {
+        "colab": {
+          "base_uri": "https://localhost:8080/"
+        },
+        "id": "-hC_5WldlnPJ",
+        "outputId": "637c76d9-c1ff-4445-88fa-512bd13d4ea5"
+      },
+      "id": "-hC_5WldlnPJ",
+      "execution_count": 48,
+      "outputs": [
+        {
+          "output_type": "stream",
+          "name": "stdout",
+          "text": [
+            "\n",
+            "t = 4.044, p-value = 0.0001\n",
+            "p < 0.05: reject H0\n"
+          ]
+        }
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "We reject the null hypothesis, concluding that the BABIP had changed from 2022 to 2023."
+      ],
+      "metadata": {
+        "id": "fuT7ijjIuYG7"
+      },
+      "id": "fuT7ijjIuYG7"
+    },
+    {
+      "cell_type": "markdown",
+      "source": [
+        "# Section 4: Conclusion\n",
+        "Because the p-value of the t-test is so low, (0.0001) we reject the null hypothesis, meaning that the increase in BABIP on pulled ground balls for lefties from 2022 to 2023 is statistically significant. A gap this big (from .147 to .179) is extremely unlikely to occur unless something major caused a change in batting for this type of hit.\n",
+        "\n",
+        "One limitation of this test is that it does not prove definitively that it was the shift ban rule change that caused the increase in BABIP, it only shows that the two years differ significantly. The pitch clock also arrived in 2023, as did larger bases, meaning other rule changes could've played a part. However, given the minimal shift in righty batters (.201 to .206), this points to the shift ban as the most likely cause.\n",
+        "\n",
+        "The data's specific focus is also a weakness, as it only covers April and May from each years. It also defines what a pulled ball is as 15 degrees, which is a judgement call on my end and other numbers could be better suited to this type of question.\n",
+        "\n",
+        "One ethical consideration is if a real team made player decisions based on this data. It is incomplete in ways that I outlined above - if an actual team based their trading descisions on this data, it would have a real impact on the players, their jobs, and their families.\n",
+        "\n",
+        "Some of the code in this was generated with the help of Claude and the inbuilt Google AI in colab."
+      ],
+      "metadata": {
+        "id": "GMgpgAK8rxp5"
+      },
+      "id": "GMgpgAK8rxp5"
+    }
+  ],
+  "metadata": {
+    "kernelspec": {
+      "display_name": "Python 3 (ipykernel)",
+      "language": "python",
+      "name": "python3"
+    },
+    "language_info": {
+      "codemirror_mode": {
+        "name": "ipython",
+        "version": 3
+      },
+      "file_extension": ".py",
+      "mimetype": "text/x-python",
+      "name": "python",
+      "nbconvert_exporter": "python",
+      "pygments_lexer": "ipython3",
+      "version": "3.14.6"
+    },
+    "colab": {
+      "provenance": []
+    }
+  },
+  "nbformat": 4,
+  "nbformat_minor": 5
+}
